@@ -34,6 +34,7 @@ def build_recommendations(user_id):
         seen.update(row.album_id for row in rows)
 
     sections = []
+    degraded = False
 
     def add_section(title, albums):
         picked = []
@@ -52,17 +53,39 @@ def build_recommendations(user_id):
         try:
             albums = deezer.get_artist_albums(artist.artist_id, {"id": artist.artist_id, "name": artist.name})
         except deezer.DeezerError:
+            degraded = True
             continue
         add_section(f"More from {artist.name}", [a for a in albums if a["record_type"] == "album"])
+
+        related_albums = []
+        try:
+            related = deezer.get_related_artists(artist.artist_id, limit=3)
+            for related_artist in related:
+                albums = deezer.get_artist_albums(
+                    related_artist["id"],
+                    {"id": related_artist["id"], "name": related_artist["name"]},
+                )
+                related_albums.extend(
+                    [album for album in albums if album["record_type"] == "album"][:2]
+                )
+                if len(related_albums) >= 6:
+                    break
+        except deezer.DeezerError:
+            degraded = True
+        add_section(f"Because you like {artist.name}", related_albums[:6])
 
     for genre in FavoriteGenre.query.filter_by(user_id=user_id):
         try:
             albums = deezer.get_chart_albums(genre.genre_id, limit=50)
         except deezer.DeezerError:
+            degraded = True
             continue
         add_section(f"Popular in {genre.name}", albums)
 
     if not sections:
-        add_section("Popular right now", deezer.get_chart_albums(0, limit=50))
+        try:
+            add_section("Popular right now", deezer.get_chart_albums(0, limit=50))
+        except deezer.DeezerError:
+            degraded = True
 
-    return sections
+    return sections, degraded

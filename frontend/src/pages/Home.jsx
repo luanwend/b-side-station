@@ -34,6 +34,10 @@ export default function Home() {
         </p>
       )}
 
+      {data && !data.integration?.available && (
+        <p className="notice">Deezer is temporarily unavailable. Recommendations may be incomplete.</p>
+      )}
+
       {data?.sections.map((section) => (
         <section key={section.title} className="section">
           <h2 className="section-title">{section.title}</h2>

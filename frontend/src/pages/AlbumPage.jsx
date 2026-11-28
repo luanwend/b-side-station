@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import ReviewCard from "../components/ReviewCard.jsx";
 import StarRating from "../components/StarRating.jsx";
+import LoadMore from "../components/LoadMore.jsx";
 import { formatDuration, plural, yearOf } from "../utils.js";
 
 export default function AlbumPage() {
@@ -14,6 +15,8 @@ export default function AlbumPage() {
   const [body, setBody] = useState("");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [reviewPagination, setReviewPagination] = useState(null);
+  const [loadingReviews, setLoadingReviews] = useState(false);
 
   const load = useCallback(async () => {
     const [albumData, reviewData] = await Promise.all([
@@ -22,6 +25,7 @@ export default function AlbumPage() {
     ]);
     setAlbum(albumData);
     setReviews(reviewData.reviews);
+    setReviewPagination(reviewData.pagination);
     return albumData;
   }, [id]);
 
@@ -55,6 +59,19 @@ export default function AlbumPage() {
       setMessage(err.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function loadMoreReviews() {
+    setLoadingReviews(true);
+    try {
+      const data = await api.get(`/albums/${id}/reviews?cursor=${encodeURIComponent(reviewPagination.next_cursor)}`);
+      setReviews((current) => [...current, ...data.reviews]);
+      setReviewPagination(data.pagination);
+    } catch (err) {
+      setMessage(err.message);
+    } finally {
+      setLoadingReviews(false);
     }
   }
 
@@ -192,6 +209,7 @@ export default function AlbumPage() {
           ) : (
             <p className="muted">No reviews yet. Be the first!</p>
           )}
+          <LoadMore pagination={reviewPagination} loading={loadingReviews} onClick={loadMoreReviews} />
         </section>
         <aside>
           <h2 className="section-title">Tracklist</h2>

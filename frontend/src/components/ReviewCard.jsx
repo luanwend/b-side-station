@@ -4,6 +4,8 @@ import { api } from "../api.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { formatDate, plural, yearOf } from "../utils.js";
 import StarRating from "./StarRating.jsx";
+import Avatar from "./Avatar.jsx";
+import LoadMore from "./LoadMore.jsx";
 
 export default function ReviewCard({
   review: initialReview,
@@ -15,6 +17,8 @@ export default function ReviewCard({
   const [showReplies, setShowReplies] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [error, setError] = useState("");
+  const [replyPagination, setReplyPagination] = useState(null);
+  const [loadingReplies, setLoadingReplies] = useState(false);
   const album = review.album;
 
   async function toggleLike() {
@@ -35,12 +39,26 @@ export default function ReviewCard({
       try {
         const data = await api.get(`/reviews/${review.id}/replies`);
         setReplies(data.replies);
+        setReplyPagination(data.pagination);
       } catch (err) {
         setError(err.message);
         return;
       }
     }
     setShowReplies(!showReplies);
+  }
+
+  async function loadMoreReplies() {
+    setLoadingReplies(true);
+    try {
+      const data = await api.get(`/reviews/${review.id}/replies?cursor=${encodeURIComponent(replyPagination.next_cursor)}`);
+      setReplies([...replies, ...data.replies]);
+      setReplyPagination(data.pagination);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingReplies(false);
+    }
   }
 
   async function sendReply(event) {
@@ -95,11 +113,8 @@ export default function ReviewCard({
           </h3>
         )}
         <div className="review-header">
-          <Link
-            to={`/users/${review.user.username}`}
-            className="avatar avatar-sm"
-          >
-            {review.user.username[0].toUpperCase()}
+          <Link to={`/users/${review.user.username}`}>
+            <Avatar user={review.user} size="sm" />
           </Link>
           <span className="muted">
             {review.body ? "Review by" : "Rated by"}{" "}
@@ -142,9 +157,10 @@ export default function ReviewCard({
           <div className="replies">
             {replies.map((reply) => (
               <div key={reply.id} className="reply">
-                <Link to={`/users/${reply.user.username}`} className="username">
-                  {reply.user.username}
-                </Link>
+                <div className="reply-author">
+                  <Avatar user={reply.user} size="sm" />
+                  <Link to={`/users/${reply.user.username}`} className="username">{reply.user.username}</Link>
+                </div>
                 <span className="muted small">
                   {" "}
                   · {formatDate(reply.created_at)}
@@ -161,6 +177,7 @@ export default function ReviewCard({
                 <p>{reply.body}</p>
               </div>
             ))}
+            <LoadMore pagination={replyPagination} loading={loadingReplies} onClick={loadMoreReplies} />
             <form className="reply-form" onSubmit={sendReply}>
               <input
                 placeholder="Write a reply..."

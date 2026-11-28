@@ -2,7 +2,7 @@ from flask import Blueprint, request
 
 from ..extensions import db
 from ..models import Reply, Review, ReviewLike
-from ..utils import current_user_id, require_login
+from ..utils import current_user_id, paginate_keyset, require_login
 
 bp = Blueprint("reviews", __name__, url_prefix="/api")
 require_login(bp)
@@ -33,8 +33,14 @@ def unlike(review_id):
 
 @bp.get("/reviews/<int:review_id>/replies")
 def replies(review_id):
-    items = Reply.query.filter_by(review_id=review_id).order_by(Reply.created_at)
-    return {"replies": [reply.to_dict() for reply in items]}
+    query = Reply.query.filter_by(review_id=review_id)
+    try:
+        items, pagination = paginate_keyset(
+            query, Reply.created_at, Reply.id, lambda item: item.created_at, lambda item: item.id
+        )
+    except ValueError as exc:
+        return {"error": str(exc)}, 400
+    return {"replies": [reply.to_dict() for reply in items], "pagination": pagination}
 
 @bp.post("/reviews/<int:review_id>/replies")
 def add_reply(review_id):

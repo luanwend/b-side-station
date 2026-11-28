@@ -20,6 +20,7 @@ class User(db.Model):
     email = db.Column(db.String(120), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     bio = db.Column(db.String(500), nullable=False, default="")
+    avatar_filename = db.Column(db.String(80))
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     def set_password(self, password):
@@ -33,11 +34,33 @@ class User(db.Model):
             "id": self.id,
             "username": self.username,
             "bio": self.bio,
+            "avatar_url": f"/api/avatars/{self.avatar_filename}" if self.avatar_filename else None,
             "created_at": iso(self.created_at),
         }
         if private:
             data["email"] = self.email
         return data
+
+    def summary(self):
+        return {
+            "id": self.id,
+            "username": self.username,
+            "avatar_url": f"/api/avatars/{self.avatar_filename}" if self.avatar_filename else None,
+        }
+
+class UserFollow(db.Model):
+    __tablename__ = "user_follows"
+    __table_args__ = (
+        db.CheckConstraint("follower_id <> followed_id", name="ck_user_follows_not_self"),
+        db.Index("ix_user_follows_followed_created", "followed_id", "created_at"),
+    )
+
+    follower_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    followed_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+
+    follower = db.relationship("User", foreign_keys=[follower_id])
+    followed = db.relationship("User", foreign_keys=[followed_id])
 
 class Album(db.Model):
     __tablename__ = "albums"
@@ -84,7 +107,7 @@ class Review(db.Model):
             "body": self.body,
             "created_at": iso(self.created_at),
             "updated_at": iso(self.updated_at),
-            "user": {"id": self.user.id, "username": self.user.username},
+            "user": self.user.summary(),
             "like_count": len(self.likes),
             "liked_by_me": any(like.user_id == viewer_id for like in self.likes),
             "reply_count": len(self.replies),
@@ -117,7 +140,7 @@ class Reply(db.Model):
             "review_id": self.review_id,
             "body": self.body,
             "created_at": iso(self.created_at),
-            "user": {"id": self.user.id, "username": self.user.username},
+            "user": self.user.summary(),
         }
 
 class AlbumLike(db.Model):

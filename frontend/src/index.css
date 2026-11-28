@@ -114,6 +114,26 @@ main.container {
   color: var(--accent);
 }
 
+.integration-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 10px 14px;
+  color: var(--text-strong);
+  background: #5a4317;
+  border: 1px solid var(--orange);
+  border-radius: var(--radius);
+}
+
+.integration-banner button {
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-size: 1.2rem;
+}
+
 /* ---------- Buttons ---------- */
 
 .btn {
@@ -657,6 +677,7 @@ main.container {
   background: linear-gradient(135deg, var(--accent-dark), var(--blue));
   color: var(--bg);
   font-weight: 800;
+  object-fit: cover;
 }
 
 .avatar-sm {
@@ -669,6 +690,12 @@ main.container {
   width: 96px;
   height: 96px;
   font-size: 2.5rem;
+}
+
+.avatar-md {
+  width: 44px;
+  height: 44px;
+  font-size: 1.1rem;
 }
 
 /* ---------- Profile ---------- */
@@ -703,6 +730,18 @@ main.container {
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.profile-stats button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
 }
 
 .profile-stats strong {
@@ -785,6 +824,48 @@ button.chip:disabled {
 .settings-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+.avatar-settings {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.avatar-settings h2 {
+  flex-basis: 100%;
+}
+
+.avatar-settings .btn {
+  margin-right: 8px;
+}
+
+.load-more {
+  display: flex;
+  justify-content: center;
+  padding: 20px 0;
+}
+
+.user-list {
+  display: grid;
+  gap: 8px;
+}
+
+.user-list-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  background: var(--surface);
+  border-radius: var(--radius);
+}
+
+.reply-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
 }
 
 .picker-selected {

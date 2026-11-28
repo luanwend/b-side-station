@@ -18,8 +18,10 @@ def home():
         FavoriteArtist.query.filter_by(user_id=user_id).first() is not None
         or FavoriteGenre.query.filter_by(user_id=user_id).first() is not None
     )
+    sections, degraded = build_recommendations(user_id)
     return {
         "personalized": has_favorites,
-        "sections": build_recommendations(user_id),
+        "sections": sections,
+        "integration": {"available": not degraded},
         "recent_reviews": [review.to_dict(user_id, include_album=True) for review in recent],
     }

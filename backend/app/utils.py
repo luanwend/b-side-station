@@ -1,4 +1,10 @@
+import base64
+import json
+from datetime import datetime
+
+from flask import request
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
+from sqlalchemy import and_, or_
 
 def require_login(blueprint):
     """Make every route of the blueprint require a valid JWT."""
@@ -9,6 +15,67 @@ def require_login(blueprint):
 
 def current_user_id():
     return int(get_jwt_identity())
+
+def page_limit(default=20, maximum=50):
+    raw = request.args.get("limit", default)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("limit must be an integer.") from None
+    if value < 1 or value > maximum:
+        raise ValueError(f"limit must be between 1 and {maximum}.")
+    return value
+
+def _pack_cursor(payload):
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+def _unpack_cursor(value):
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        return json.loads(base64.urlsafe_b64decode(padded).decode())
+    except (ValueError, TypeError, json.JSONDecodeError):
+        raise ValueError("Invalid pagination cursor.") from None
+
+def offset_cursor(offset):
+    return _pack_cursor({"offset": offset})
+
+def parse_offset_cursor():
+    value = request.args.get("cursor")
+    if not value:
+        return 0
+    payload = _unpack_cursor(value)
+    if not isinstance(payload, dict) or not isinstance(payload.get("offset"), int) or payload["offset"] < 0:
+        raise ValueError("Invalid pagination cursor.")
+    return payload["offset"]
+
+def keyset_cursor(timestamp, row_id):
+    return _pack_cursor({"at": timestamp.isoformat(), "id": int(row_id)})
+
+def parse_keyset_cursor():
+    value = request.args.get("cursor")
+    if not value:
+        return None
+    payload = _unpack_cursor(value)
+    try:
+        return datetime.fromisoformat(payload["at"]), int(payload["id"])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Invalid pagination cursor.") from None
+
+def paginate_keyset(query, timestamp_column, id_column, row_timestamp, row_id):
+    """Apply descending keyset pagination and return rows plus response metadata."""
+    limit = page_limit()
+    cursor = parse_keyset_cursor()
+    if cursor:
+        at, item_id = cursor
+        query = query.filter(
+            or_(timestamp_column < at, and_(timestamp_column == at, id_column < item_id))
+        )
+    rows = query.order_by(timestamp_column.desc(), id_column.desc()).limit(limit + 1).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = keyset_cursor(row_timestamp(rows[-1]), row_id(rows[-1])) if has_more and rows else None
+    return rows, {"next_cursor": next_cursor, "has_more": has_more}
 
 def parse_id_list(values, limit, label):
     if values is None:

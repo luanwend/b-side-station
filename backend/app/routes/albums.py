@@ -4,7 +4,7 @@ from .. import deezer
 from ..extensions import db
 from ..models import AlbumLike, Review, ShelfItem
 from ..services import get_or_create_album
-from ..utils import current_user_id, require_login
+from ..utils import current_user_id, offset_cursor, page_limit, paginate_keyset, parse_offset_cursor, require_login
 
 bp = Blueprint("albums", __name__, url_prefix="/api/albums")
 require_login(bp)
@@ -13,8 +13,21 @@ require_login(bp)
 def search():
     query = request.args.get("q", "").strip()
     if not query:
-        return {"albums": []}
-    return {"albums": deezer.search_albums(query)}
+        return {"albums": [], "pagination": {"next_cursor": None, "has_more": False}}
+    try:
+        limit = page_limit()
+        index = parse_offset_cursor()
+    except ValueError as exc:
+        return {"error": str(exc)}, 400
+    albums = deezer.search_albums(query, limit=limit + 1, index=index)
+    has_more = len(albums) > limit
+    return {
+        "albums": albums[:limit],
+        "pagination": {
+            "next_cursor": offset_cursor(index + limit) if has_more else None,
+            "has_more": has_more,
+        },
+    }
 
 @bp.get("/<int:album_id>")
 def detail(album_id):
@@ -45,12 +58,14 @@ def detail(album_id):
 @bp.get("/<int:album_id>/reviews")
 def reviews(album_id):
     user_id = current_user_id()
-    items = (
-        Review.query.filter(Review.album_id == album_id, Review.body.isnot(None))
-        .order_by(Review.created_at.desc())
-        .limit(50)
-    )
-    return {"reviews": [review.to_dict(user_id) for review in items]}
+    query = Review.query.filter(Review.album_id == album_id, Review.body.isnot(None))
+    try:
+        items, pagination = paginate_keyset(
+            query, Review.created_at, Review.id, lambda item: item.created_at, lambda item: item.id
+        )
+    except ValueError as exc:
+        return {"error": str(exc)}, 400
+    return {"reviews": [review.to_dict(user_id) for review in items], "pagination": pagination}
 
 @bp.put("/<int:album_id>/review")
 def save_review(album_id):

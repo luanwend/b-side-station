@@ -21,14 +21,19 @@ async function request(method, path, body) {
   const token = getToken()
   const headers = {}
   if (token) headers.Authorization = `Bearer ${token}`
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const isForm = body instanceof FormData
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
 
   const response = await fetch(`/api${path}`, {
     method,
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? (isForm ? body : JSON.stringify(body)) : undefined,
   })
   const data = await response.json().catch(() => ({}))
+
+  if (response.headers.get('X-Deezer-Cache') === 'stale') {
+    window.dispatchEvent(new Event('integration:stale'))
+  }
 
   if (!response.ok) {
     // Expired or invalid token: log out everywhere.
@@ -46,4 +51,5 @@ export const api = {
   post: (path, body) => request('POST', path, body ?? {}),
   put: (path, body) => request('PUT', path, body ?? {}),
   del: (path) => request('DELETE', path),
+  upload: (path, body) => request('PUT', path, body),
 }

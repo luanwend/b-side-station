@@ -6,6 +6,9 @@ venv/
 .env
 instance/
 *.db
+.pytest_cache/
+.test-tmp*/
+pytest-cache-files*/
 
 # Node
 node_modules/

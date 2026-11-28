@@ -9,15 +9,15 @@ B-Side Station is a study project inspired by [Letterboxd](https://letterboxd.co
 - **Ratings:** rate albums from 0.5 to 5 stars, in half-star steps.
 - **Reviews:** write a review for an album, edit it later, or delete it.
 - **Likes and shelf:** like an album, or add it to your **shelf** (a "listen later" list).
-- **Social:** everyone can see everyone's ratings and reviews. Other users can like reviews and reply to them.
-- **Profile:** pick up to 5 favorite albums, up to 5 favorite artists and up to 5 favorite genres. Each profile also has Reviews, Likes and Shelf tabs.
-- **Recommendations:** the home page suggests albums based on your favorite artists and genres. It also shows the latest community reviews.
+- **Social:** follow other listeners, browse a friends' activity feed, like reviews and reply to them.
+- **Profile:** upload a profile picture and pick up to 5 favorite albums, artists and genres. Profiles include paginated Reviews, Likes, Shelf, Followers and Following tabs.
+- **Recommendations:** the home page suggests albums based on favorite artists, related artists and genres.
 
 ## Tech stack
 
 | Part     | Tools                                                                                   |
 | -------- | --------------------------------------------------------------------------------------- |
-| Backend  | Python 3.12, Flask 3, Flask-SQLAlchemy, Flask-JWT-Extended, PyMySQL, requests           |
+| Backend  | Python 3.12, Flask 3, Flask-SQLAlchemy, Flask-Migrate, Flask-JWT-Extended, Pillow, PyMySQL, requests |
 | Database | MySQL 8                                                                                 |
 | Frontend | React 19, React Router 7, Vite, plain CSS                                               |
 | Data     | [Deezer API](https://developers.deezer.com/api): free, no API key needed                |
@@ -31,7 +31,7 @@ B-Side Station is a study project inspired by [Letterboxd](https://letterboxd.co
 Things to know about it:
 
 - **No CORS headers.** The browser cannot call Deezer directly, so every call goes through Flask (`app/deezer.py`).
-- **Rate limit of about 50 requests per 5 seconds.** The backend keeps responses in a 15-minute in-memory cache.
+- **Rate limit of about 50 requests per 5 seconds.** A bounded 15-minute LRU cache prevents repeated calls. Cached data remains usable for 24 hours if Deezer is temporarily unavailable.
 - **Errors come back as HTTP 200** with an `error` field. The client turns them into proper 404/502 responses.
 - **Charts and genres depend on your country.** They are based on the server's location.
 - **No commercial use** without an agreement with Deezer. That's fine for a study project.
@@ -64,7 +64,7 @@ DATABASE_URL=mysql+pymysql://root:YOUR_PASSWORD@localhost:3306/album_review?char
 JWT_SECRET_KEY=any-long-random-string-with-at-least-32-chars
 ```
 
-Create the database and the tables. Only run this once; it is safe to run again.
+Create the database and apply all migrations. It is safe to run again. An existing pre-migration database is detected, stamped at the legacy revision and upgraded without dropping its data.
 
 ```bash
 python init_db.py
@@ -119,7 +119,8 @@ album_review/
 
 | Table              | What it stores                                                                                         |
 | ------------------ | ------------------------------------------------------------------------------------------------------ |
-| `users`            | username, email, password hash, bio                                                                    |
+| `users`            | username, email, password hash, bio and profile picture filename                                       |
+| `user_follows`     | follower/followed relationships and their creation time                                                |
 | `albums`           | a local copy of the Deezer albums that users interacted with (the id is the Deezer album id)           |
 | `reviews`          | one row per user and album: `rating` (0.5–5, optional) and `body` (text, optional), with at least one of the two |
 | `review_likes`     | who liked which review                                                                                 |
@@ -130,7 +131,7 @@ album_review/
 | `favorite_artists` | up to 5 per user (Deezer artist id, name and picture)                                                  |
 | `favorite_genres`  | up to 5 per user (Deezer genre id and name)                                                            |
 
-The tables are created with `db.create_all()`; the project uses no migrations, to keep it simple. If you change a model, drop the database and run `python init_db.py` again.
+The schema is managed by Flask-Migrate. Use `python init_db.py` for first setup or `flask --app run:app db upgrade` after pulling model changes.
 
 ## API
 
@@ -157,8 +158,16 @@ All routes start with `/api`. Every route except `register` and `login` needs th
 | GET             | `/users/<username>/reviews`    | The user's ratings and reviews                                              |
 | GET             | `/users/<username>/likes`      | The user's liked albums                                                     |
 | GET             | `/users/<username>/shelf`      | The albums on the user's shelf                                              |
+| GET             | `/users/search?q=`             | Search users                                                                |
+| POST / DELETE   | `/users/<username>/follow`     | Follow or unfollow a user                                                   |
+| GET             | `/users/<username>/followers`  | Paginated followers                                                         |
+| GET             | `/users/<username>/following`  | Paginated followed users                                                    |
 | PUT             | `/me/profile`                  | Update the bio and favorites (`favorite_album_ids`, `favorite_artist_ids`, `favorite_genre_ids`, max 5 each) |
+| PUT / DELETE    | `/me/avatar`                   | Upload or remove the profile picture                                        |
 | GET             | `/home`                        | Recommendation rows and recent reviews                                      |
+| GET             | `/feed`                        | Ratings and reviews from followed users                                     |
+
+Collection endpoints accept `limit` (default 20, maximum 50) and an opaque `cursor`. Responses retain their resource key and add `pagination: {next_cursor, has_more}`.
 
 ## How recommendations work
 
@@ -166,16 +175,22 @@ All routes start with `/api`. Every route except `register` and `login` needs th
 
 1. Collects the albums you already know: the ones you rated, reviewed, liked, shelved or picked as favorites. These are never recommended.
 2. For each **favorite artist**, it adds a "More from {artist}" row: that artist's studio albums, sorted by Deezer fans.
-3. For each **favorite genre**, it adds a "Popular in {genre}" row with Deezer's top albums for that genre.
-4. If you have no favorites yet, it shows a single "Popular right now" row from the global chart instead.
+3. For each favorite artist, it also finds up to 3 related artists and recommends up to 2 studio albums from each.
+4. For each **favorite genre**, it adds a "Popular in {genre}" row with Deezer's top albums for that genre.
+5. If you have no favorites yet, it shows a single "Popular right now" row from the global chart instead.
 
 An album never shows up in two rows.
 
-## Ideas to extend
+## Deezer availability
 
-- Pagination for reviews and lists
-- Recommendations from related artists (`/artist/{id}/related` on Deezer)
-- Profile pictures
-- Following other users and a friends' activity feed
-- Automated tests (pytest + Vitest)
-- Database migrations with Flask-Migrate
+The cache is process-local and uses LRU eviction, per-key request locking and stale-if-error responses. After repeated failures a short circuit breaker prevents the application from hammering Deezer. Stale responses include `X-Deezer-Cache: stale`; unavailable uncached requests return HTTP 503 with a retryable error. Local profiles, reviews and the friends feed continue to work during an outage.
+
+## Tests
+
+```bash
+cd backend
+python -m pytest
+
+cd ../frontend
+npm test -- --run
+```

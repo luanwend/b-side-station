@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api.js";
 import AlbumGrid from "../components/AlbumGrid.jsx";
+import LoadMore from "../components/LoadMore.jsx";
 
 export default function ArtistPage() {
   const { id } = useParams();
   const [artist, setArtist] = useState(null);
   const [error, setError] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -20,6 +22,18 @@ export default function ArtistPage() {
       cancelled = true;
     };
   }, [id]);
+
+  async function loadMore() {
+    setLoadingMore(true);
+    try {
+      const next = await api.get(`/artists/${id}?cursor=${encodeURIComponent(artist.pagination.next_cursor)}`);
+      setArtist((current) => ({ ...current, albums: [...current.albums, ...next.albums], pagination: next.pagination }));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   if (error) return <p className="error">{error}</p>;
   if (!artist) return <p className="status">Loading...</p>;
@@ -47,6 +61,7 @@ export default function ArtistPage() {
       <section className="section">
         <h2 className="section-title">Albums &amp; EPs</h2>
         <AlbumGrid albums={artist.albums} />
+        <LoadMore pagination={artist.pagination} loading={loadingMore} onClick={loadMore} />
       </section>
     </>
   );
