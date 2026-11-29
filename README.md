@@ -229,9 +229,7 @@ search button.
 
 Production configuration fails early when secrets or required shared services
 are missing. Redis, RQ and S3/MinIO are optional; local development retains
-memory, synchronous jobs and filesystem storage. Deployment, least-privilege
-database access, backup/restore, workers, metrics and load testing are described
-in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+memory, synchronous jobs and filesystem storage.
 
 ## Tests
 
