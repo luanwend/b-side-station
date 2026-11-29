@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import Avatar from './Avatar.jsx'
+import NotificationBell from './NotificationBell.jsx'
 
 export default function Navbar() {
   const { user, logout } = useAuth()
@@ -35,6 +36,7 @@ export default function Navbar() {
             onChange={(event) => setQuery(event.target.value)}
           />
         </form>
+        <NotificationBell />
         <Avatar user={user} size="sm" />
         <button type="button" className="btn btn-ghost" onClick={logout}>
           Log out

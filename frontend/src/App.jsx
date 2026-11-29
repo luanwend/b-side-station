@@ -8,6 +8,7 @@ import EditProfile from './pages/EditProfile.jsx'
 import Feed from './pages/Feed.jsx'
 import Home from './pages/Home.jsx'
 import Login from './pages/Login.jsx'
+import Notifications from './pages/Notifications.jsx'
 import Profile from './pages/Profile.jsx'
 import Register from './pages/Register.jsx'
 import Search from './pages/Search.jsx'
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="/" element={<Home />} />
         <Route path="/search" element={<Search />} />
         <Route path="/feed" element={<Feed />} />
+        <Route path="/notifications" element={<Notifications />} />
         <Route path="/albums/:id" element={<AlbumPage />} />
         <Route path="/artists/:id" element={<ArtistPage />} />
         <Route path="/users/:username" element={<Profile />} />

@@ -10,6 +10,13 @@ from .. import deezer
 from ..avatar_storage import backend as avatar_backend
 from ..extensions import db, limiter, user_rate_limit_key
 from ..jobs import delete_avatar_later
+from ..notification_service import (
+    create_notification,
+    emit_created,
+    emit_removed,
+    follow_key,
+    remove_notification,
+)
 from ..models import (
     AlbumLike,
     FavoriteAlbum,
@@ -240,9 +247,18 @@ def follow(username):
     viewer_id = current_user_id()
     if user.id == viewer_id:
         return {"error": "You cannot follow yourself."}, 400
+    notification = None
     if not db.session.get(UserFollow, (viewer_id, user.id)):
         db.session.add(UserFollow(follower_id=viewer_id, followed_id=user.id))
+        notification = create_notification(
+            recipient_id=user.id,
+            actor_id=viewer_id,
+            notification_type="follow",
+            dedupe_key=follow_key(viewer_id),
+        )
         db.session.commit()
+        if notification is not None:
+            emit_created(notification)
     return {"following": True}
 
 
@@ -251,8 +267,11 @@ def unfollow(username):
     user = find_user(username)
     if not user:
         return {"error": "User not found."}, 404
-    UserFollow.query.filter_by(follower_id=current_user_id(), followed_id=user.id).delete()
+    viewer_id = current_user_id()
+    UserFollow.query.filter_by(follower_id=viewer_id, followed_id=user.id).delete()
+    notification_id = remove_notification(user.id, follow_key(viewer_id))
     db.session.commit()
+    emit_removed(user.id, notification_id)
     return {"following": False}
 
 

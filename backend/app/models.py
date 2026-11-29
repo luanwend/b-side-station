@@ -138,7 +138,7 @@ class Review(db.Model):
     user = db.relationship("User")
     album = db.relationship("Album")
     likes = db.relationship("ReviewLike", cascade="all, delete-orphan")
-    replies = db.relationship("Reply", cascade="all, delete-orphan")
+    replies = db.relationship("Reply", cascade="all, delete-orphan", back_populates="review")
 
     def to_dict(
         self,
@@ -188,6 +188,7 @@ class Reply(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
     user = db.relationship("User")
+    review = db.relationship("Review", back_populates="replies")
 
     def to_dict(self):
         return {
@@ -196,6 +197,81 @@ class Reply(db.Model):
             "body": self.body,
             "created_at": iso(self.created_at),
             "user": self.user.summary(),
+        }
+
+
+class Notification(db.Model):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        db.CheckConstraint(
+            "type IN ('follow', 'review_like', 'review_reply')",
+            name="ck_notifications_type",
+        ),
+        db.UniqueConstraint(
+            "recipient_id", "dedupe_key", name="uq_notifications_recipient_dedupe"
+        ),
+        db.Index(
+            "ix_notifications_recipient_created",
+            "recipient_id",
+            "created_at",
+            "id",
+        ),
+        db.Index(
+            "ix_notifications_recipient_read_created",
+            "recipient_id",
+            "read_at",
+            "created_at",
+        ),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    recipient_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    actor_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    type = db.Column(db.String(32), nullable=False)
+    review_id = db.Column(
+        db.Integer,
+        db.ForeignKey("reviews.id", ondelete="CASCADE"),
+    )
+    reply_id = db.Column(
+        db.Integer,
+        db.ForeignKey("replies.id", ondelete="CASCADE"),
+    )
+    dedupe_key = db.Column(db.String(100), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    read_at = db.Column(db.DateTime)
+
+    recipient = db.relationship("User", foreign_keys=[recipient_id])
+    actor = db.relationship("User", foreign_keys=[actor_id])
+    review = db.relationship("Review")
+    reply = db.relationship("Reply")
+
+    def to_dict(self):
+        review = None
+        target_url = f"/users/{self.actor.username}"
+        if self.review is not None:
+            review = {
+                "id": self.review.id,
+                "album": self.review.album.to_dict(),
+            }
+            target_url = f"/albums/{self.review.album_id}"
+        return {
+            "id": self.id,
+            "type": self.type,
+            "actor": self.actor.summary(),
+            "review": review,
+            "reply_id": self.reply_id,
+            "target_url": target_url,
+            "created_at": iso(self.created_at),
+            "read_at": iso(self.read_at),
+            "is_read": self.read_at is not None,
         }
 
 class AlbumLike(db.Model):

@@ -200,6 +200,31 @@ circuit-breaker state across workers. Stale responses include
 retryable error. Local profiles, reviews and the friends feed continue to work
 during an outage.
 
+## Notifications
+
+Authenticated users receive in-app notifications when another user follows
+them, likes one of their reviews or replies to it. The navbar bell shows the
+unread count and recent activity; `/notifications` provides the cursor-paginated
+history. Reversing an interaction removes its notification.
+
+The REST API remains the source of truth:
+
+- `GET /api/notifications` lists the history and unread count.
+- `GET /api/notifications/unread-count` returns the lightweight counter.
+- `POST /api/notifications/{id}/read` marks one item as read.
+- `POST /api/notifications/read-all` marks all items as read.
+
+Socket.IO delivers changes through the authenticated `/notifications`
+namespace. A single development process works without extra services. When
+`REDIS_URL` is configured, Socket.IO uses Redis to coordinate events between
+instances; a multi-instance proxy must also use sticky sessions. If the socket
+is unavailable, the UI resynchronizes through REST on navigation and window
+focus.
+
+Album and artist favorites use an accessible asynchronous combobox. Search
+starts after two characters with a 300 ms debounce, so there is no separate
+search button.
+
 ## Production and scaling
 
 Production configuration fails early when secrets or required shared services

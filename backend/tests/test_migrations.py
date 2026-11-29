@@ -33,6 +33,7 @@ def test_migrations_create_current_schema(tmp_path):
         inspector = inspect(db.engine)
         assert "user_follows" in inspector.get_table_names()
         assert "user_sessions" in inspector.get_table_names()
+        assert "notifications" in inspector.get_table_names()
         assert "avatar_filename" in {column["name"] for column in inspector.get_columns("users")}
 
 
@@ -68,4 +69,5 @@ def test_legacy_database_is_stamped_and_upgraded_without_data_loss(tmp_path):
         inspector = inspect(db.engine)
         assert "user_follows" in inspector.get_table_names()
         assert "user_sessions" in inspector.get_table_names()
+        assert "notifications" in inspector.get_table_names()
         assert "avatar_filename" in {column["name"] for column in inspector.get_columns("users")}

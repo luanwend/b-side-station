@@ -4,6 +4,7 @@ from sqlalchemy.orm import selectinload
 from .. import deezer
 from ..extensions import db, limiter, user_rate_limit_key
 from ..models import AlbumLike, Review, ShelfItem
+from ..notification_service import emit_removed, remove_review_notifications
 from ..services import get_or_create_album, serialize_reviews
 from ..utils import current_user_id, offset_cursor, page_limit, paginate_keyset, parse_offset_cursor, require_login
 
@@ -104,10 +105,14 @@ def save_review(album_id):
 
 @bp.delete("/<int:album_id>/review")
 def delete_review(album_id):
-    review = Review.query.filter_by(user_id=current_user_id(), album_id=album_id).first()
+    user_id = current_user_id()
+    review = Review.query.filter_by(user_id=user_id, album_id=album_id).first()
     if review:
+        notification_ids = remove_review_notifications(review.id, user_id)
         db.session.delete(review)
         db.session.commit()
+        for notification_id in notification_ids:
+            emit_removed(user_id, notification_id)
     return {"deleted": True}
 
 def set_flag(model, album_id, active):

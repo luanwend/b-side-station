@@ -7,7 +7,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import configured_class, validate_production_config
 from .deezer import DeezerError
-from .extensions import db, jwt, limiter, migrate
+from .extensions import db, jwt, limiter, migrate, socketio
 from .observability import configure_logging, finish_request, start_request
 
 
@@ -31,11 +31,25 @@ def create_app(config_class=None):
     jwt.init_app(app)
     migrate.init_app(app, db)
     limiter.init_app(app)
+    socketio.init_app(app, message_queue=app.config.get("REDIS_URL") or None)
 
-    from .routes import albums, artists, auth, feed, home, media, reviews, system, users
+    from . import realtime  # noqa: F401
+    from .routes import albums, artists, auth, feed, home, media, notifications, reviews, system, users
     auth.configure_jwt_callbacks(jwt)
+    realtime.register_handlers()
 
-    for module in (auth, albums, artists, reviews, users, home, feed, media, system):
+    for module in (
+        auth,
+        albums,
+        artists,
+        reviews,
+        users,
+        home,
+        feed,
+        media,
+        notifications,
+        system,
+    ):
         app.register_blueprint(module.bp)
 
     app.before_request(start_request)
