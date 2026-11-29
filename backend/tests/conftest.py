@@ -12,6 +12,14 @@ def app(tmp_path):
         SQLALCHEMY_DATABASE_URI = "sqlite://"
         SQLALCHEMY_TRACK_MODIFICATIONS = False
         JWT_SECRET_KEY = "test-secret-that-is-at-least-32-bytes-long"
+        PAGINATION_CURSOR_SECRET = "test-cursor-secret-that-is-at-least-32-bytes"
+        JWT_TOKEN_LOCATION = ["headers", "cookies"]
+        JWT_COOKIE_CSRF_PROTECT = True
+        JWT_COOKIE_SECURE = False
+        JWT_COOKIE_SAMESITE = "Strict"
+        RATELIMIT_ENABLED = False
+        METRICS_ENABLED = True
+        SECURITY_HEADERS_ENABLED = True
         AVATAR_UPLOAD_FOLDER = str(tmp_path / "avatars")
         AVATAR_MAX_BYTES = 5 * 1024 * 1024
         MAX_CONTENT_LENGTH = 6 * 1024 * 1024
@@ -41,7 +49,11 @@ def client(app):
 def register(client, username):
     response = client.post(
         "/api/auth/register",
-        json={"username": username, "email": f"{username}@example.com", "password": "secret1"},
+        json={
+            "username": username,
+            "email": f"{username}@example.com",
+            "password": "correct horse battery staple",
+        },
     )
     assert response.status_code == 201
     return response.get_json()

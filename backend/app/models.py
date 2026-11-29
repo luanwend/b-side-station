@@ -30,11 +30,13 @@ class User(db.Model):
         return check_password_hash(self.password_hash, password)
 
     def to_dict(self, private=False):
+        from .avatar_storage import public_url
+
         data = {
             "id": self.id,
             "username": self.username,
             "bio": self.bio,
-            "avatar_url": f"/api/avatars/{self.avatar_filename}" if self.avatar_filename else None,
+            "avatar_url": public_url(self.avatar_filename),
             "created_at": iso(self.created_at),
         }
         if private:
@@ -42,11 +44,45 @@ class User(db.Model):
         return data
 
     def summary(self):
+        from .avatar_storage import public_url
+
         return {
             "id": self.id,
             "username": self.username,
-            "avatar_url": f"/api/avatars/{self.avatar_filename}" if self.avatar_filename else None,
+            "avatar_url": public_url(self.avatar_filename),
         }
+
+
+class UserSession(db.Model):
+    __tablename__ = "user_sessions"
+    __table_args__ = (
+        db.Index("ix_user_sessions_user_revoked", "user_id", "revoked_at"),
+        db.Index("ix_user_sessions_expires", "expires_at"),
+    )
+
+    id = db.Column(db.String(32), primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    refresh_jti_hash = db.Column(db.String(64), unique=True, nullable=False)
+    user_agent = db.Column(db.String(255), nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    last_used_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    revoked_at = db.Column(db.DateTime)
+
+    user = db.relationship("User")
+
+    def to_dict(self, current_session_id=None):
+        return {
+            "id": self.id,
+            "user_agent": self.user_agent,
+            "created_at": iso(self.created_at),
+            "last_used_at": iso(self.last_used_at),
+            "expires_at": iso(self.expires_at),
+            "current": self.id == current_session_id,
+        }
+
 
 class UserFollow(db.Model):
     __tablename__ = "user_follows"
@@ -85,7 +121,11 @@ class Album(db.Model):
 
 class Review(db.Model):
     __tablename__ = "reviews"
-    __table_args__ = (db.UniqueConstraint("user_id", "album_id", name="uq_review_user_album"),)
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "album_id", name="uq_review_user_album"),
+        db.Index("ix_reviews_user_updated_id", "user_id", "updated_at", "id"),
+        db.Index("ix_reviews_album_created_id", "album_id", "created_at", "id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
@@ -100,7 +140,14 @@ class Review(db.Model):
     likes = db.relationship("ReviewLike", cascade="all, delete-orphan")
     replies = db.relationship("Reply", cascade="all, delete-orphan")
 
-    def to_dict(self, viewer_id=None, include_album=False):
+    def to_dict(
+        self,
+        viewer_id=None,
+        include_album=False,
+        like_count=None,
+        liked_by_me=None,
+        reply_count=None,
+    ):
         data = {
             "id": self.id,
             "rating": float(self.rating) if self.rating is not None else None,
@@ -108,9 +155,13 @@ class Review(db.Model):
             "created_at": iso(self.created_at),
             "updated_at": iso(self.updated_at),
             "user": self.user.summary(),
-            "like_count": len(self.likes),
-            "liked_by_me": any(like.user_id == viewer_id for like in self.likes),
-            "reply_count": len(self.replies),
+            "like_count": len(self.likes) if like_count is None else like_count,
+            "liked_by_me": (
+                any(like.user_id == viewer_id for like in self.likes)
+                if liked_by_me is None
+                else liked_by_me
+            ),
+            "reply_count": len(self.replies) if reply_count is None else reply_count,
         }
         if include_album:
             data["album"] = self.album.to_dict()
@@ -118,6 +169,7 @@ class Review(db.Model):
 
 class ReviewLike(db.Model):
     __tablename__ = "review_likes"
+    __table_args__ = (db.Index("ix_review_likes_review_user", "review_id", "user_id"),)
 
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
     review_id = db.Column(db.Integer, db.ForeignKey("reviews.id"), primary_key=True)
@@ -125,6 +177,9 @@ class ReviewLike(db.Model):
 
 class Reply(db.Model):
     __tablename__ = "replies"
+    __table_args__ = (
+        db.Index("ix_replies_review_created_id", "review_id", "created_at", "id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     review_id = db.Column(db.Integer, db.ForeignKey("reviews.id"), nullable=False, index=True)
@@ -145,6 +200,7 @@ class Reply(db.Model):
 
 class AlbumLike(db.Model):
     __tablename__ = "album_likes"
+    __table_args__ = (db.Index("ix_album_likes_album_user", "album_id", "user_id"),)
 
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), primary_key=True)
     album_id = db.Column(db.BigInteger, db.ForeignKey("albums.id"), primary_key=True)

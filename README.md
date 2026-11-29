@@ -4,7 +4,7 @@ B-Side Station is a study project inspired by [Letterboxd](https://letterboxd.co
 
 ## Features
 
-- **Accounts:** sign up, log in and log out. Login uses JWT tokens.
+- **Accounts:** short-lived JWT access tokens, rotating refresh cookies, revocable sessions and logout.
 - **Albums:** search albums and artists, and open an album page with its cover, genres, label and tracklist.
 - **Ratings:** rate albums from 0.5 to 5 stars, in half-star steps.
 - **Reviews:** write a review for an album, edit it later, or delete it.
@@ -18,6 +18,7 @@ B-Side Station is a study project inspired by [Letterboxd](https://letterboxd.co
 | Part     | Tools                                                                                   |
 | -------- | --------------------------------------------------------------------------------------- |
 | Backend  | Python 3.12, Flask 3, Flask-SQLAlchemy, Flask-Migrate, Flask-JWT-Extended, Pillow, PyMySQL, requests |
+| Operations | Flask-Limiter, Prometheus metrics, optional Redis/RQ and S3-compatible storage |
 | Database | MySQL 8                                                                                 |
 | Frontend | React 19, React Router 7, Vite, plain CSS                                               |
 | Data     | [Deezer API](https://developers.deezer.com/api): free, no API key needed                |
@@ -135,12 +136,18 @@ The schema is managed by Flask-Migrate. Use `python init_db.py` for first setup 
 
 ## API
 
-All routes start with `/api`. Every route except `register` and `login` needs the header `Authorization: Bearer <token>`.
+All routes start with `/api`. Protected routes use a short-lived access token
+in the `Authorization: Bearer <token>` header. The browser keeps this token
+only in memory. A rotating refresh token is stored in an HttpOnly, SameSite
+cookie and is protected by a CSRF token.
 
 | Method          | Route                          | Description                                                                 |
 | --------------- | ------------------------------ | --------------------------------------------------------------------------- |
 | POST            | `/auth/register`               | Create an account and return `{token, user}`                                 |
 | POST            | `/auth/login`                  | Log in with username (or email) and password                                |
+| POST            | `/auth/refresh`                | Rotate the refresh cookie and issue a short-lived access token              |
+| POST            | `/auth/logout`                 | Revoke the refresh session and clear its cookies                            |
+| GET / DELETE    | `/auth/sessions[/<id>]`        | List active sessions or revoke one                                          |
 | GET             | `/auth/me`                     | The logged-in user                                                          |
 | GET             | `/albums/search?q=`            | Search albums on Deezer                                                     |
 | GET             | `/albums/<id>`                 | Album details, tracks, community stats and your own rating, like and shelf status |
@@ -166,6 +173,9 @@ All routes start with `/api`. Every route except `register` and `login` needs th
 | PUT / DELETE    | `/me/avatar`                   | Upload or remove the profile picture                                        |
 | GET             | `/home`                        | Recommendation rows and recent reviews                                      |
 | GET             | `/feed`                        | Ratings and reviews from followed users                                     |
+| GET             | `/health/live`                 | Process liveness                                                            |
+| GET             | `/health/ready`                | Database readiness and Deezer degradation state                             |
+| GET             | `/metrics`                     | Prometheus metrics, optionally protected by a bearer token                  |
 
 Collection endpoints accept `limit` (default 20, maximum 50) and an opaque `cursor`. Responses retain their resource key and add `pagination: {next_cursor, has_more}`.
 
@@ -183,7 +193,20 @@ An album never shows up in two rows.
 
 ## Deezer availability
 
-The cache is process-local and uses LRU eviction, per-key request locking and stale-if-error responses. After repeated failures a short circuit breaker prevents the application from hammering Deezer. Stale responses include `X-Deezer-Cache: stale`; unavailable uncached requests return HTTP 503 with a retryable error. Local profiles, reviews and the friends feed continue to work during an outage.
+The default development cache is process-local. Production can set
+`DEEZER_CACHE_BACKEND=redis` to share cache, LRU metadata, per-key locks and
+circuit-breaker state across workers. Stale responses include
+`X-Deezer-Cache: stale`; unavailable uncached requests return HTTP 503 with a
+retryable error. Local profiles, reviews and the friends feed continue to work
+during an outage.
+
+## Production and scaling
+
+Production configuration fails early when secrets or required shared services
+are missing. Redis, RQ and S3/MinIO are optional; local development retains
+memory, synchronous jobs and filesystem storage. Deployment, least-privilege
+database access, backup/restore, workers, metrics and load testing are described
+in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Tests
 

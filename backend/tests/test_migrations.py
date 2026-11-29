@@ -15,6 +15,7 @@ def test_migrations_create_current_schema(tmp_path):
         SQLALCHEMY_DATABASE_URI = "sqlite:///" + database.as_posix()
         SQLALCHEMY_TRACK_MODIFICATIONS = False
         JWT_SECRET_KEY = "migration-test-secret-at-least-32-bytes"
+        RATELIMIT_ENABLED = False
         AVATAR_UPLOAD_FOLDER = str(tmp_path / "avatars")
         AVATAR_MAX_BYTES = 5 * 1024 * 1024
         MAX_CONTENT_LENGTH = 6 * 1024 * 1024
@@ -31,6 +32,7 @@ def test_migrations_create_current_schema(tmp_path):
         upgrade(directory=directory)
         inspector = inspect(db.engine)
         assert "user_follows" in inspector.get_table_names()
+        assert "user_sessions" in inspector.get_table_names()
         assert "avatar_filename" in {column["name"] for column in inspector.get_columns("users")}
 
 
@@ -41,6 +43,7 @@ def test_legacy_database_is_stamped_and_upgraded_without_data_loss(tmp_path):
         SQLALCHEMY_DATABASE_URI = "sqlite:///" + database.as_posix()
         SQLALCHEMY_TRACK_MODIFICATIONS = False
         JWT_SECRET_KEY = "migration-test-secret-at-least-32-bytes"
+        RATELIMIT_ENABLED = False
         AVATAR_UPLOAD_FOLDER = str(tmp_path / "avatars")
         AVATAR_MAX_BYTES = 5 * 1024 * 1024
         MAX_CONTENT_LENGTH = 6 * 1024 * 1024
@@ -64,4 +67,5 @@ def test_legacy_database_is_stamped_and_upgraded_without_data_loss(tmp_path):
         assert db.session.execute(text("SELECT username FROM users")).scalar_one() == "legacy"
         inspector = inspect(db.engine)
         assert "user_follows" in inspector.get_table_names()
+        assert "user_sessions" in inspector.get_table_names()
         assert "avatar_filename" in {column["name"] for column in inspector.get_columns("users")}

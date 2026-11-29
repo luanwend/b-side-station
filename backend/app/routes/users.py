@@ -1,13 +1,15 @@
 import io
-import os
 import uuid
-from pathlib import Path
 
 from flask import Blueprint, current_app, request
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import joinedload, selectinload
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .. import deezer
-from ..extensions import db
+from ..avatar_storage import backend as avatar_backend
+from ..extensions import db, limiter, user_rate_limit_key
+from ..jobs import delete_avatar_later
 from ..models import (
     AlbumLike,
     FavoriteAlbum,
@@ -21,13 +23,14 @@ from ..models import (
 from ..services import get_or_create_album
 from ..utils import (
     current_user_id,
-    offset_cursor,
     page_limit,
     paginate_keyset,
     parse_id_list,
-    parse_offset_cursor,
+    parse_search_cursor,
     require_login,
+    search_cursor,
 )
+from ..services import serialize_reviews
 
 bp = Blueprint("users", __name__, url_prefix="/api")
 require_login(bp)
@@ -35,9 +38,30 @@ require_login(bp)
 
 def profile_dict(user):
     viewer_id = current_user_id()
-    favorite_albums = FavoriteAlbum.query.filter_by(user_id=user.id).order_by(FavoriteAlbum.position)
+    favorite_albums = (
+        FavoriteAlbum.query.options(selectinload(FavoriteAlbum.album))
+        .filter_by(user_id=user.id)
+        .order_by(FavoriteAlbum.position)
+    )
     favorite_artists = FavoriteArtist.query.filter_by(user_id=user.id).order_by(FavoriteArtist.position)
     favorite_genres = FavoriteGenre.query.filter_by(user_id=user.id).order_by(FavoriteGenre.name)
+    stats = db.session.execute(
+        select(
+            select(func.count(Review.id)).where(Review.user_id == user.id).scalar_subquery(),
+            select(func.count(AlbumLike.album_id))
+            .where(AlbumLike.user_id == user.id)
+            .scalar_subquery(),
+            select(func.count(ShelfItem.album_id))
+            .where(ShelfItem.user_id == user.id)
+            .scalar_subquery(),
+            select(func.count(UserFollow.follower_id))
+            .where(UserFollow.followed_id == user.id)
+            .scalar_subquery(),
+            select(func.count(UserFollow.followed_id))
+            .where(UserFollow.follower_id == user.id)
+            .scalar_subquery(),
+        )
+    ).one()
     return {
         **user.to_dict(),
         "is_me": user.id == viewer_id,
@@ -48,11 +72,11 @@ def profile_dict(user):
             "genres": [favorite.to_dict() for favorite in favorite_genres],
         },
         "stats": {
-            "reviews": Review.query.filter_by(user_id=user.id).count(),
-            "likes": AlbumLike.query.filter_by(user_id=user.id).count(),
-            "shelf": ShelfItem.query.filter_by(user_id=user.id).count(),
-            "followers": UserFollow.query.filter_by(followed_id=user.id).count(),
-            "following": UserFollow.query.filter_by(follower_id=user.id).count(),
+            "reviews": stats[0],
+            "likes": stats[1],
+            "shelf": stats[2],
+            "followers": stats[3],
+            "following": stats[4],
         },
     }
 
@@ -62,27 +86,34 @@ def find_user(username):
 
 
 @bp.get("/users/search")
+@limiter.limit("60 per minute", key_func=user_rate_limit_key)
 def search_users():
     query_text = request.args.get("q", "").strip()
     if not query_text:
         return {"users": [], "pagination": {"next_cursor": None, "has_more": False}}
     try:
         limit = page_limit()
-        offset = parse_offset_cursor()
+        after = parse_search_cursor(query_text)
     except ValueError as exc:
         return {"error": str(exc)}, 400
-    rows = (
-        User.query.filter(User.username.ilike(f"%{query_text}%"))
-        .order_by(User.username, User.id)
-        .offset(offset)
-        .limit(limit + 1)
-        .all()
-    )
+    escaped = query_text.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    lowered = func.lower(User.username)
+    query = User.query.filter(lowered.like(escaped + "%", escape="\\"))
+    if after:
+        after_name, after_id = after
+        query = query.filter(
+            or_(lowered > after_name, and_(lowered == after_name, User.id > after_id))
+        )
+    rows = query.order_by(lowered, User.id).limit(limit + 1).all()
     has_more = len(rows) > limit
     return {
         "users": [user.summary() for user in rows[:limit]],
         "pagination": {
-            "next_cursor": offset_cursor(offset + limit) if has_more else None,
+            "next_cursor": (
+                search_cursor(rows[limit - 1].username, rows[limit - 1].id, query_text)
+                if has_more
+                else None
+            ),
             "has_more": has_more,
         },
     }
@@ -103,7 +134,8 @@ def user_reviews(username):
         return {"error": "User not found."}, 404
     try:
         items, pagination = paginate_keyset(
-            Review.query.filter_by(user_id=user.id),
+            Review.query.options(selectinload(Review.user), selectinload(Review.album))
+            .filter_by(user_id=user.id),
             Review.updated_at,
             Review.id,
             lambda item: item.updated_at,
@@ -113,7 +145,7 @@ def user_reviews(username):
         return {"error": str(exc)}, 400
     viewer_id = current_user_id()
     return {
-        "reviews": [review.to_dict(viewer_id, include_album=True) for review in items],
+        "reviews": serialize_reviews(items, viewer_id, include_album=True),
         "pagination": pagination,
     }
 
@@ -125,7 +157,9 @@ def user_likes(username):
         return {"error": "User not found."}, 404
     try:
         items, pagination = paginate_keyset(
-            AlbumLike.query.filter_by(user_id=user.id),
+            AlbumLike.query.options(selectinload(AlbumLike.album)).filter_by(
+                user_id=user.id
+            ),
             AlbumLike.created_at,
             AlbumLike.album_id,
             lambda item: item.created_at,
@@ -143,7 +177,9 @@ def user_shelf(username):
         return {"error": "User not found."}, 404
     try:
         items, pagination = paginate_keyset(
-            ShelfItem.query.filter_by(user_id=user.id),
+            ShelfItem.query.options(selectinload(ShelfItem.album)).filter_by(
+                user_id=user.id
+            ),
             ShelfItem.created_at,
             ShelfItem.album_id,
             lambda item: item.created_at,
@@ -159,12 +195,16 @@ def follow_list(username, followers):
     if not user:
         return {"error": "User not found."}, 404
     if followers:
-        query = UserFollow.query.filter_by(followed_id=user.id)
+        query = UserFollow.query.options(joinedload(UserFollow.follower)).filter_by(
+            followed_id=user.id
+        )
         id_column = UserFollow.follower_id
         person = lambda item: item.follower
         row_id = lambda item: item.follower_id
     else:
-        query = UserFollow.query.filter_by(follower_id=user.id)
+        query = UserFollow.query.options(joinedload(UserFollow.followed)).filter_by(
+            follower_id=user.id
+        )
         id_column = UserFollow.followed_id
         person = lambda item: item.followed
         row_id = lambda item: item.followed_id
@@ -192,6 +232,7 @@ def following(username):
 
 
 @bp.post("/users/<username>/follow")
+@limiter.limit("60 per minute", key_func=user_rate_limit_key)
 def follow(username):
     user = find_user(username)
     if not user:
@@ -216,6 +257,7 @@ def unfollow(username):
 
 
 @bp.put("/me/profile")
+@limiter.limit("20 per hour", key_func=user_rate_limit_key)
 def update_profile():
     """Update the bio and replace the favorite albums, artists and genres (max 5 each)."""
     user = db.session.get(User, current_user_id())
@@ -280,15 +322,14 @@ def update_profile():
 def _remove_avatar(filename):
     if not filename:
         return
-    path = Path(current_app.config["AVATAR_UPLOAD_FOLDER"]) / filename
     try:
-        path.unlink()
-    except OSError:
-        # A concurrent response can briefly keep the old image open on Windows.
-        pass
+        avatar_backend().delete(filename)
+    except Exception:
+        current_app.logger.exception("Could not remove avatar %s.", filename)
 
 
 @bp.put("/me/avatar")
+@limiter.limit("10 per hour", key_func=user_rate_limit_key)
 def update_avatar():
     uploaded = request.files.get("avatar")
     if not uploaded or not uploaded.filename:
@@ -310,13 +351,10 @@ def update_avatar():
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         return {"error": "The uploaded file is not a valid image."}, 400
 
-    folder = Path(current_app.config["AVATAR_UPLOAD_FOLDER"])
-    folder.mkdir(parents=True, exist_ok=True)
     filename = f"{uuid.uuid4().hex}.webp"
-    temporary = folder / f".{filename}.tmp"
-    destination = folder / filename
-    image.save(temporary, format="WEBP", quality=85, method=6)
-    os.replace(temporary, destination)
+    encoded = io.BytesIO()
+    image.save(encoded, format="WEBP", quality=85, method=6)
+    avatar_backend().save(filename, encoded.getvalue())
 
     user = db.session.get(User, current_user_id())
     previous = user.avatar_filename
@@ -326,7 +364,7 @@ def update_avatar():
     except Exception:
         _remove_avatar(filename)
         raise
-    _remove_avatar(previous)
+    delete_avatar_later(previous)
     return user.to_dict(private=True)
 
 
@@ -336,5 +374,5 @@ def delete_avatar():
     previous = user.avatar_filename
     user.avatar_filename = None
     db.session.commit()
-    _remove_avatar(previous)
+    delete_avatar_later(previous)
     return user.to_dict(private=True)

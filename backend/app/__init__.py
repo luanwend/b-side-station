@@ -1,20 +1,55 @@
-from flask import Flask, g
-from werkzeug.exceptions import RequestEntityTooLarge
-from .config import Config
-from .deezer import DeezerError
-from .extensions import db, jwt, migrate
+import logging
 
-def create_app(config_class=Config):
+from flask import Flask, g, request
+from sqlalchemy.exc import SQLAlchemyError
+from werkzeug.exceptions import BadRequest, HTTPException, RequestEntityTooLarge
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from .config import configured_class, validate_production_config
+from .deezer import DeezerError
+from .extensions import db, jwt, limiter, migrate
+from .observability import configure_logging, finish_request, start_request
+
+
+def create_app(config_class=None):
     app = Flask(__name__)
-    app.config.from_object(config_class)
+    app.config.from_object(config_class or configured_class())
+    validate_production_config(app)
+
+    proxy_count = app.config.get("TRUSTED_PROXY_COUNT", 0)
+    if proxy_count:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=proxy_count,
+            x_proto=proxy_count,
+            x_host=proxy_count,
+            x_port=proxy_count,
+        )
+
+    configure_logging(app)
     db.init_app(app)
     jwt.init_app(app)
     migrate.init_app(app, db)
+    limiter.init_app(app)
 
-    from .routes import albums, artists, auth, feed, home, media, reviews, users
+    from .routes import albums, artists, auth, feed, home, media, reviews, system, users
+    auth.configure_jwt_callbacks(jwt)
 
-    for module in (auth, albums, artists, reviews, users, home, feed, media):
+    for module in (auth, albums, artists, reviews, users, home, feed, media, system):
         app.register_blueprint(module.bp)
+
+    app.before_request(start_request)
+
+    @app.before_request
+    def validate_content_type():
+        if request.method not in {"POST", "PUT", "PATCH"} or not request.content_length:
+            return None
+        if request.is_json or request.mimetype == "multipart/form-data":
+            return None
+        return {
+            "error": "Content-Type must be application/json or multipart/form-data.",
+            "code": "unsupported_media_type",
+        }, 415
 
     @app.errorhandler(DeezerError)
     def handle_deezer_error(error):
@@ -31,11 +66,53 @@ def create_app(config_class=Config):
     def handle_large_upload(_error):
         return {"error": "The uploaded file is too large."}, 413
 
+    @app.errorhandler(BadRequest)
+    def handle_bad_request(_error):
+        return {"error": "The request body is invalid.", "code": "bad_request"}, 400
+
+    @app.errorhandler(SQLAlchemyError)
+    def handle_database_error(error):
+        db.session.rollback()
+        app.logger.exception("Database operation failed.", exc_info=error)
+        return {"error": "The request could not be completed.", "code": "database_error"}, 500
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_error(error):
+        if isinstance(error, HTTPException):
+            return {
+                "error": error.description,
+                "code": error.name.lower().replace(" ", "_"),
+            }, error.code
+        app.logger.exception("Unexpected request failure.", exc_info=error)
+        return {"error": "An unexpected error occurred.", "code": "internal_error"}, 500
+
     @app.after_request
-    def expose_deezer_cache_status(response):
+    def finalize_response(response):
         status = getattr(g, "deezer_cache_status", None)
         if status:
             response.headers["X-Deezer-Cache"] = status
+        if app.config.get("SECURITY_HEADERS_ENABLED"):
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            response.headers.setdefault(
+                "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+            )
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                app.config.get(
+                    "CONTENT_SECURITY_POLICY",
+                    "default-src 'self'; img-src 'self' https: data:; "
+                    "style-src 'self'; script-src 'self'; connect-src 'self'",
+                ),
+            )
+            if app.config.get("APP_ENV") == "production":
+                response.headers.setdefault(
+                    "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+                )
+        if request.path.startswith("/api/auth"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        finish_request(response)
         return response
 
     return app

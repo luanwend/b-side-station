@@ -1,7 +1,8 @@
 from flask import Blueprint, request
 
-from ..extensions import db
+from ..extensions import db, limiter, user_rate_limit_key
 from ..models import Reply, Review, ReviewLike
+from ..services import serialize_reviews
 from ..utils import current_user_id, paginate_keyset, require_login
 
 bp = Blueprint("reviews", __name__, url_prefix="/api")
@@ -19,7 +20,7 @@ def like(review_id):
     if not db.session.get(ReviewLike, (user_id, review_id)):
         db.session.add(ReviewLike(user_id=user_id, review_id=review_id))
         db.session.commit()
-    return review.to_dict(user_id)
+    return serialize_reviews([review], user_id)[0]
 
 @bp.delete("/reviews/<int:review_id>/like")
 def unlike(review_id):
@@ -29,7 +30,7 @@ def unlike(review_id):
         return {"error": "Review not found."}, 404
     ReviewLike.query.filter_by(user_id=user_id, review_id=review_id).delete()
     db.session.commit()
-    return review.to_dict(user_id)
+    return serialize_reviews([review], user_id)[0]
 
 @bp.get("/reviews/<int:review_id>/replies")
 def replies(review_id):
@@ -43,6 +44,7 @@ def replies(review_id):
     return {"replies": [reply.to_dict() for reply in items], "pagination": pagination}
 
 @bp.post("/reviews/<int:review_id>/replies")
+@limiter.limit("30 per minute", key_func=user_rate_limit_key)
 def add_reply(review_id):
     if not find_review(review_id):
         return {"error": "Review not found."}, 404

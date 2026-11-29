@@ -1,15 +1,17 @@
 from flask import Blueprint, request
 from sqlalchemy import func
+from sqlalchemy.orm import selectinload
 from .. import deezer
-from ..extensions import db
+from ..extensions import db, limiter, user_rate_limit_key
 from ..models import AlbumLike, Review, ShelfItem
-from ..services import get_or_create_album
+from ..services import get_or_create_album, serialize_reviews
 from ..utils import current_user_id, offset_cursor, page_limit, paginate_keyset, parse_offset_cursor, require_login
 
 bp = Blueprint("albums", __name__, url_prefix="/api/albums")
 require_login(bp)
 
 @bp.get("/search")
+@limiter.limit("60 per minute", key_func=user_rate_limit_key)
 def search():
     query = request.args.get("q", "").strip()
     if not query:
@@ -49,7 +51,7 @@ def detail(album_id):
 
     my_review = Review.query.filter_by(user_id=user_id, album_id=album_id).first()
     album["me"] = {
-        "review": my_review.to_dict(user_id) if my_review else None,
+        "review": serialize_reviews([my_review], user_id)[0] if my_review else None,
         "liked": db.session.get(AlbumLike, (user_id, album_id)) is not None,
         "shelved": db.session.get(ShelfItem, (user_id, album_id)) is not None,
     }
@@ -58,16 +60,19 @@ def detail(album_id):
 @bp.get("/<int:album_id>/reviews")
 def reviews(album_id):
     user_id = current_user_id()
-    query = Review.query.filter(Review.album_id == album_id, Review.body.isnot(None))
+    query = Review.query.options(selectinload(Review.user)).filter(
+        Review.album_id == album_id, Review.body.isnot(None)
+    )
     try:
         items, pagination = paginate_keyset(
             query, Review.created_at, Review.id, lambda item: item.created_at, lambda item: item.id
         )
     except ValueError as exc:
         return {"error": str(exc)}, 400
-    return {"reviews": [review.to_dict(user_id) for review in items], "pagination": pagination}
+    return {"reviews": serialize_reviews(items, user_id), "pagination": pagination}
 
 @bp.put("/<int:album_id>/review")
+@limiter.limit("30 per minute", key_func=user_rate_limit_key)
 def save_review(album_id):
     """Create or update the user's rating and/or review for this album."""
     user_id = current_user_id()
@@ -95,7 +100,7 @@ def save_review(album_id):
     review.rating = rating
     review.body = body
     db.session.commit()
-    return review.to_dict(user_id)
+    return serialize_reviews([review], user_id)[0]
 
 @bp.delete("/<int:album_id>/review")
 def delete_review(album_id):

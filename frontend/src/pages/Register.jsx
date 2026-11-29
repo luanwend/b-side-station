@@ -59,7 +59,9 @@ export default function Register() {
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            minLength={6}
+            minLength={12}
+            maxLength={128}
+            title="Use at least 12 characters"
             required
           />
         </label>

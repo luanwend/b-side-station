@@ -1,16 +1,20 @@
 from flask import Blueprint
+from sqlalchemy.orm import selectinload
+from ..extensions import limiter, user_rate_limit_key
 from ..models import FavoriteArtist, FavoriteGenre, Review
-from ..services import build_recommendations
+from ..services import build_recommendations, serialize_reviews
 from ..utils import current_user_id, require_login
 
 bp = Blueprint("home", __name__, url_prefix="/api")
 require_login(bp)
 
 @bp.get("/home")
+@limiter.limit("60 per minute", key_func=user_rate_limit_key)
 def home():
     user_id = current_user_id()
     recent = (
-        Review.query.filter(Review.body.isnot(None))
+        Review.query.options(selectinload(Review.user), selectinload(Review.album))
+        .filter(Review.body.isnot(None))
         .order_by(Review.created_at.desc())
         .limit(10)
     )
@@ -23,5 +27,5 @@ def home():
         "personalized": has_favorites,
         "sections": sections,
         "integration": {"available": not degraded},
-        "recent_reviews": [review.to_dict(user_id, include_album=True) for review in recent],
+        "recent_reviews": serialize_reviews(recent, user_id, include_album=True),
     }

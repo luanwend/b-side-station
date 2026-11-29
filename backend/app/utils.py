@@ -1,8 +1,10 @@
 import base64
+import hashlib
+import hmac
 import json
 from datetime import datetime
 
-from flask import request
+from flask import current_app, request
 from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from sqlalchemy import and_, or_
 
@@ -28,13 +30,25 @@ def page_limit(default=20, maximum=50):
 
 def _pack_cursor(payload):
     raw = json.dumps(payload, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    encoded = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    secret = current_app.config.get("PAGINATION_CURSOR_SECRET") or current_app.config["JWT_SECRET_KEY"]
+    signature = hmac.new(secret.encode(), encoded.encode(), hashlib.sha256).digest()
+    encoded_signature = base64.urlsafe_b64encode(signature).decode().rstrip("=")
+    return encoded + "." + encoded_signature
 
 def _unpack_cursor(value):
     try:
-        padded = value + "=" * (-len(value) % 4)
+        encoded, encoded_signature = value.split(".", 1)
+        secret = current_app.config.get("PAGINATION_CURSOR_SECRET") or current_app.config["JWT_SECRET_KEY"]
+        expected = hmac.new(secret.encode(), encoded.encode(), hashlib.sha256).digest()
+        supplied = base64.urlsafe_b64decode(
+            encoded_signature + "=" * (-len(encoded_signature) % 4)
+        )
+        if not hmac.compare_digest(supplied, expected):
+            raise ValueError
+        padded = encoded + "=" * (-len(encoded) % 4)
         return json.loads(base64.urlsafe_b64decode(padded).decode())
-    except (ValueError, TypeError, json.JSONDecodeError):
+    except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
         raise ValueError("Invalid pagination cursor.") from None
 
 def offset_cursor(offset):
@@ -48,6 +62,27 @@ def parse_offset_cursor():
     if not isinstance(payload, dict) or not isinstance(payload.get("offset"), int) or payload["offset"] < 0:
         raise ValueError("Invalid pagination cursor.")
     return payload["offset"]
+
+
+def search_cursor(username, row_id, query):
+    return _pack_cursor(
+        {"username": username.lower(), "id": int(row_id), "query": query.lower()}
+    )
+
+
+def parse_search_cursor(query):
+    value = request.args.get("cursor")
+    if not value:
+        return None
+    payload = _unpack_cursor(value)
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(payload.get("username"), str)
+        or not isinstance(payload.get("id"), int)
+        or payload.get("query") != query.lower()
+    ):
+        raise ValueError("Invalid pagination cursor.")
+    return payload["username"], payload["id"]
 
 def keyset_cursor(timestamp, row_id):
     return _pack_cursor({"at": timestamp.isoformat(), "id": int(row_id)})

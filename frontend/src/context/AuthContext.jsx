@@ -1,19 +1,21 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { api, getToken, setToken } from "../api.js";
+import { api, refreshSession, setToken } from "../api.js";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(Boolean(getToken()));
+  const [loading, setLoading] = useState(true);
 
-  // If a token is saved, load the logged-in user once.
+  // Restore the session from the protected refresh cookie. Access tokens stay
+  // only in memory and disappear when the tab is closed.
   useEffect(() => {
-    if (!getToken()) return;
-    api
-      .get("/auth/me")
-      .then(setUser)
-      .catch(() => setToken(null))
+    refreshSession()
+      .then((data) => setUser(data.user))
+      .catch(() => {
+        setToken(null);
+        setUser(null);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -40,9 +42,9 @@ export function AuthProvider({ children }) {
     setUser(data.user);
   }
 
-  function logout() {
-    setToken(null);
+  async function logout() {
     setUser(null);
+    await api.logoutSession().catch(() => {});
   }
 
   function updateUser(nextUser) {

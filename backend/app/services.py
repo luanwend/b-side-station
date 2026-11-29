@@ -1,8 +1,62 @@
 from . import deezer
 from .extensions import db
-from .models import Album, AlbumLike, FavoriteAlbum, FavoriteArtist, FavoriteGenre, Review, ShelfItem
+from .models import (
+    Album,
+    AlbumLike,
+    FavoriteAlbum,
+    FavoriteArtist,
+    FavoriteGenre,
+    Reply,
+    Review,
+    ReviewLike,
+    ShelfItem,
+)
+from sqlalchemy import func
 
 SECTION_SIZE = 12
+
+
+def serialize_reviews(reviews, viewer_id=None, include_album=False):
+    """Serialize reviews with three aggregate queries instead of loading collections."""
+    rows = list(reviews)
+    ids = [review.id for review in rows]
+    if not ids:
+        return []
+
+    like_counts = dict(
+        db.session.query(ReviewLike.review_id, func.count(ReviewLike.user_id))
+        .filter(ReviewLike.review_id.in_(ids))
+        .group_by(ReviewLike.review_id)
+        .all()
+    )
+    reply_counts = dict(
+        db.session.query(Reply.review_id, func.count(Reply.id))
+        .filter(Reply.review_id.in_(ids))
+        .group_by(Reply.review_id)
+        .all()
+    )
+    liked_ids = set()
+    if viewer_id is not None:
+        liked_ids = {
+            row.review_id
+            for row in db.session.query(ReviewLike.review_id)
+            .filter(
+                ReviewLike.review_id.in_(ids),
+                ReviewLike.user_id == viewer_id,
+            )
+            .all()
+        }
+
+    return [
+        review.to_dict(
+            viewer_id,
+            include_album=include_album,
+            like_count=like_counts.get(review.id, 0),
+            liked_by_me=review.id in liked_ids,
+            reply_count=reply_counts.get(review.id, 0),
+        )
+        for review in rows
+    ]
 
 def get_or_create_album(album_id):
     """Return the local copy of a Deezer album, fetching and saving it the first time."""
