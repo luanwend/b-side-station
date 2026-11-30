@@ -1,3 +1,4 @@
+import logging
 import time
 
 from flask import current_app, request
@@ -7,6 +8,9 @@ from flask_socketio import join_room
 from .extensions import socketio
 from .models import UserSession, utcnow
 from .notification_service import NAMESPACE, session_room, user_room
+
+
+logger = logging.getLogger(__name__)
 
 
 def _active_session(claims):
@@ -35,7 +39,11 @@ def _disconnect_at_expiry(socket_id, delay):
     try:
         socketio.server.disconnect(socket_id, namespace=NAMESPACE)
     except Exception:
-        pass
+        logger.debug(
+            "Could not disconnect expired socket %s; it may already be closed.",
+            socket_id,
+            exc_info=True,
+        )
 
 
 def connect(auth):
